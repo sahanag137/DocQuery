@@ -39,3 +39,5 @@ data/indexes/*
 # OS files
 .DS_Store
 Thumbs.db
+# Ignore all runtime data
+data/
