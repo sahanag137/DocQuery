@@ -7,7 +7,7 @@ sentences, headings) with configurable size and overlap to preserve full context
 """
 
 import re
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 
 def _find_split_point(text: str, start: int, max_end: int) -> int:
@@ -56,20 +56,23 @@ def _find_split_point(text: str, start: int, max_end: int) -> int:
     return max_end
 
 
-def chunk_text(
+def chunk_text_with_offsets(
     text: str,
     chunk_size: int = 1000,
     overlap: int = 150
-) -> List[str]:
-    """Split a single block of text into overlapping chunks."""
+) -> List[Tuple[str, int, int]]:
+    """
+    Split text into overlapping chunks and return (chunk_text, start_char, end_char)
+    character offsets relative to the stripped page text.
+    """
     text = text.strip()
     if not text:
         return []
 
     if len(text) <= chunk_size:
-        return [text]
+        return [(text, 0, len(text))]
 
-    chunks = []
+    chunks: List[Tuple[str, int, int]] = []
     start = 0
     text_len = len(text)
     effective_overlap = min(overlap, max(0, chunk_size // 2))
@@ -79,20 +82,35 @@ def chunk_text(
 
         if max_end < text_len:
             split_at = _find_split_point(text, start, max_end)
-            chunk = text[start:split_at].strip()
+            raw_slice = text[start:split_at]
+            chunk = raw_slice.strip()
             if chunk:
-                chunks.append(chunk)
+                leading_ws = len(raw_slice) - len(raw_slice.lstrip())
+                trailing_ws = len(raw_slice) - len(raw_slice.rstrip())
+                chunks.append((chunk, start + leading_ws, split_at - trailing_ws))
 
             # Advance start by (split_at - effective_overlap), ensuring forward progress
             next_start = max(split_at - effective_overlap, start + 1)
             start = next_start
         else:
-            chunk = text[start:max_end].strip()
+            raw_slice = text[start:max_end]
+            chunk = raw_slice.strip()
             if chunk:
-                chunks.append(chunk)
+                leading_ws = len(raw_slice) - len(raw_slice.lstrip())
+                trailing_ws = len(raw_slice) - len(raw_slice.rstrip())
+                chunks.append((chunk, start + leading_ws, max_end - trailing_ws))
             break
 
     return chunks
+
+
+def chunk_text(
+    text: str,
+    chunk_size: int = 1000,
+    overlap: int = 150
+) -> List[str]:
+    """Split a single block of text into overlapping chunks."""
+    return [chunk for chunk, _, _ in chunk_text_with_offsets(text, chunk_size=chunk_size, overlap=overlap)]
 
 
 def chunk_pages(
@@ -101,7 +119,7 @@ def chunk_pages(
     overlap: int = 150
 ) -> List[Dict]:
     """
-    Chunk extracted pages while preserving page numbers and adding metadata.
+    Chunk extracted pages while preserving page numbers, character offsets, and metadata.
 
     Input:
         pages: list of {"page": int, "text": str}
@@ -112,9 +130,13 @@ def chunk_pages(
         list of chunk dictionaries:
         {
             "text": str,
+            "chunk_text": str,
             "page": int,
+            "page_number": int,
             "chunk_id": int,
             "chunk_index": int,
+            "start_char": int,
+            "end_char": int,
             "char_count": int,
             "word_count": int
         }
@@ -129,18 +151,22 @@ def chunk_pages(
         if not page_text:
             continue
 
-        page_chunks = chunk_text(
+        page_chunks = chunk_text_with_offsets(
             page_text,
             chunk_size=chunk_size,
             overlap=overlap
         )
 
-        for chunk_content in page_chunks:
+        for chunk_content, start_char, end_char in page_chunks:
             chunks.append({
                 "text": chunk_content,
+                "chunk_text": chunk_content,
                 "page": page_number,
+                "page_number": page_number,
                 "chunk_id": global_index,
                 "chunk_index": global_index,
+                "start_char": start_char,
+                "end_char": end_char,
                 "char_count": len(chunk_content),
                 "word_count": len(chunk_content.split())
             })

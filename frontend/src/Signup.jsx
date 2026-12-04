@@ -8,7 +8,7 @@ const API_BASE_URL =
   import.meta.env.VITE_API_URL ||
   "http://127.0.0.1:8000";
 
-function Signup({ onSignup, onBackToLogin }) {
+function Signup({ onSignup, onBackToLogin, onBackToSplash }) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -216,6 +216,17 @@ function Signup({ onSignup, onBackToLogin }) {
             Sign in
           </button>
         </p>
+        {onBackToSplash && (
+          <p className="signup-footer" style={{ marginTop: "10px" }}>
+            <button
+              type="button"
+              onClick={onBackToSplash}
+              disabled={loading}
+            >
+              &larr; Back to role selection
+            </button>
+          </p>
+        )}
       </section>
     </main>
   );

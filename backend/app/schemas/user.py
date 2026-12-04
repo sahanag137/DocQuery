@@ -47,6 +47,7 @@ class UserUpdateRequest(BaseModel):
 class UserResponse(UserBase):
     """Schema for returning user profile details."""
     id: int
+    role: str = "user"
     avatar_path: Optional[str] = None
     avatar_url: Optional[str] = None
     is_active: bool

@@ -5,7 +5,9 @@ FastAPI router for conversational document querying and full-document summarizat
 Integrates with the intent-aware RAG pipeline and maintains persistent chat history.
 """
 
+import json
 import logging
+import time
 from typing import Set
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -14,11 +16,14 @@ from sqlalchemy.orm import Session
 from app.api.auth import get_current_user
 from app.core.config import settings
 from app.database.connection import get_db
+from app.models.query_log import QueryLog
 from app.models.user import User
 from app.rag.pipeline import RAGPipeline
+from app.rag.retrieval.abstention import get_abstention_message
 from app.schemas.chat import MessageCreate
 from app.schemas.query import QueryRequest, QueryResponse
 from app.services import chat_service, document_service
+from app.services.activity_service import record_activity
 
 logger = logging.getLogger(__name__)
 
@@ -106,6 +111,7 @@ async def query_documents(
         / f"user_{current_user.id}"
     )
 
+    start_time = time.perf_counter()
     try:
         pipeline = RAGPipeline(
             storage_dir=str(storage_dir)
@@ -117,9 +123,10 @@ async def query_documents(
             document_ids=document_ids,
             chat_history=chat_history
         )
+        elapsed_ms = max(0, int((time.perf_counter() - start_time) * 1000))
 
         # 8. Save assistant response and sources to chat history
-        chat_service.add_message(
+        assistant_msg = chat_service.add_message(
             db,
             conversation_id=conversation_id,
             user_id=current_user.id,
@@ -130,20 +137,65 @@ async def query_documents(
             )
         )
 
+        query_status = (
+            "abstained"
+            if (result.get("answer") or "").strip() == get_abstention_message()
+            else "success"
+        )
+        db.add(
+            QueryLog(
+                user_id=current_user.id,
+                conversation_id=conversation_id,
+                document_ids_json=json.dumps(sorted(list(document_ids))),
+                status=query_status,
+                response_time_ms=elapsed_ms,
+                retrieved_chunks=int(result.get("retrieved_chunks") or 0),
+            )
+        )
+        db.commit()
+
         return QueryResponse(
             answer=result["answer"],
             sources=result["sources"],
-            retrieved_chunks=result["retrieved_chunks"]
+            retrieved_chunks=result["retrieved_chunks"],
+            message_id=assistant_msg.id,
         )
 
     except HTTPException:
         raise
 
     except Exception as error:
+        elapsed_ms = max(0, int((time.perf_counter() - start_time) * 1000))
         logger.exception(
             "Document query failed for conversation %s: %s",
             conversation_id, error
         )
+        try:
+            db.add(
+                QueryLog(
+                    user_id=current_user.id,
+                    conversation_id=conversation_id,
+                    document_ids_json=json.dumps(sorted(list(document_ids))),
+                    status="failed",
+                    response_time_ms=elapsed_ms,
+                    retrieved_chunks=0,
+                    error_message=str(error)[:240],
+                )
+            )
+            record_activity(
+                db,
+                action="query.failed",
+                actor_user_id=current_user.id,
+                actor_email=current_user.email,
+                actor_role=current_user.role,
+                target_type="conversation",
+                target_id=str(conversation_id),
+                details=f"Query failed: {type(error).__name__}",
+                commit=False,
+            )
+            db.commit()
+        except Exception:
+            db.rollback()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Unable to process your question. Please check the backend logs."
@@ -200,6 +252,7 @@ async def summarize_document(
         / f"user_{current_user.id}"
     )
 
+    start_time = time.perf_counter()
     try:
         pipeline = RAGPipeline(
             storage_dir=str(storage_dir)
@@ -225,9 +278,10 @@ async def summarize_document(
                 result = await pipeline.summarize_document(document_id=str(selected_document.id))
             else:
                 raise
+        elapsed_ms = max(0, int((time.perf_counter() - start_time) * 1000))
 
         # Save assistant summary to chat
-        chat_service.add_message(
+        assistant_msg = chat_service.add_message(
             db,
             conversation_id=conversation_id,
             user_id=current_user.id,
@@ -238,20 +292,51 @@ async def summarize_document(
             )
         )
 
+        doc_ids_for_log = [str(selected_document.document_id or selected_document.id)]
+        db.add(
+            QueryLog(
+                user_id=current_user.id,
+                conversation_id=conversation_id,
+                document_ids_json=json.dumps(doc_ids_for_log),
+                status="success",
+                response_time_ms=elapsed_ms,
+                retrieved_chunks=int(result.get("retrieved_chunks") or 0),
+            )
+        )
+        db.commit()
+
         return QueryResponse(
             answer=result["answer"],
             sources=result["sources"],
-            retrieved_chunks=result["retrieved_chunks"]
+            retrieved_chunks=result["retrieved_chunks"],
+            message_id=assistant_msg.id,
         )
 
     except HTTPException:
         raise
 
     except Exception as error:
+        elapsed_ms = max(0, int((time.perf_counter() - start_time) * 1000))
         logger.exception(
             "Document summarization failed for conversation %s: %s",
             conversation_id, error
         )
+        try:
+            doc_ids_for_log = [str(selected_document.document_id or selected_document.id)]
+            db.add(
+                QueryLog(
+                    user_id=current_user.id,
+                    conversation_id=conversation_id,
+                    document_ids_json=json.dumps(doc_ids_for_log),
+                    status="failed",
+                    response_time_ms=elapsed_ms,
+                    retrieved_chunks=0,
+                    error_message=str(error)[:240],
+                )
+            )
+            db.commit()
+        except Exception:
+            db.rollback()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Unable to summarize the document: {error}"

@@ -12,21 +12,26 @@ from typing import Dict
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.admin import router as admin_router
 from app.api.auth import router as auth_router
 from app.api.chats import router as chats_router
 from app.api.documents import router as documents_router
 from app.api.export import router as export_router
+from app.api.feedback import router as feedback_router
 from app.api.query import router as query_router
 from app.api.users import router as users_router
 
 from app.core.config import settings
-from app.database.connection import init_db
+from app.database.connection import SessionLocal, init_db
+from app.services import auth_service
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Initialize database tables when the application starts."""
+    """Initialize database tables and predefined admin (if configured) on startup."""
     init_db()
+    with SessionLocal() as db:
+        auth_service.ensure_predefined_admin(db)
     yield
 
 
@@ -66,6 +71,8 @@ app.include_router(documents_router)
 app.include_router(chats_router)
 app.include_router(export_router)
 app.include_router(query_router)
+app.include_router(feedback_router)
+app.include_router(admin_router)
 
 
 @app.get("/")

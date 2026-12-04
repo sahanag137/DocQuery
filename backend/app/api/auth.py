@@ -5,7 +5,7 @@ API routes for user registration, authentication, token verification,
 logout, and password recovery.
 """
 
-from typing import Optional
+from typing import Dict, Optional, Tuple
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
 from fastapi.security import OAuth2PasswordBearer
@@ -26,6 +26,7 @@ from app.schemas.auth import (
 )
 from app.schemas.user import UserResponse, UserSettingsResponse
 from app.services import auth_service, user_service
+from app.services.activity_service import record_activity
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -50,6 +51,7 @@ def _build_user_response(user: User) -> UserResponse:
         id=user.id,
         full_name=user.full_name,
         email=user.email,
+        role=getattr(user, "role", "user") or "user",
         avatar_path=user.avatar_path,
         avatar_url=avatar_url,
         is_active=user.is_active,
@@ -59,18 +61,8 @@ def _build_user_response(user: User) -> UserResponse:
     )
 
 
-async def get_current_user(
-    request: Request,
-    db: Session = Depends(get_db),
-    bearer_token: Optional[str] = Depends(oauth2_scheme),
-    token_query: Optional[str] = Query(None, alias="token"),
-) -> User:
-    """
-    FastAPI dependency to extract and validate the JWT Bearer token.
-    Supports Authorization: Bearer header, ?token= query parameter,
-    and HttpOnly access_token cookies.
-    """
-    token = bearer_token or token_query or request.cookies.get("access_token")
+def _decode_user_from_token(token: Optional[str], db: Session) -> Tuple[User, Dict]:
+    """Decode a JWT token and load its active User record."""
     if not token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -108,6 +100,53 @@ async def get_current_user(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Inactive user account.",
+        )
+
+    return user, payload
+
+
+async def get_current_user(
+    request: Request,
+    db: Session = Depends(get_db),
+    bearer_token: Optional[str] = Depends(oauth2_scheme),
+    token_query: Optional[str] = Query(None, alias="token"),
+) -> User:
+    """
+    FastAPI dependency to extract and validate a standard User JWT token.
+    Rejects administrator-scoped tokens so admin and user sessions stay isolated.
+    """
+    token = bearer_token or token_query or request.cookies.get("access_token")
+    user, payload = _decode_user_from_token(token, db)
+
+    if payload.get("scope") == "admin" or getattr(user, "role", "user") == "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Administrator tokens cannot be used in the user workspace.",
+        )
+
+    return user
+
+
+async def get_current_admin(
+    request: Request,
+    db: Session = Depends(get_db),
+    bearer_token: Optional[str] = Depends(oauth2_scheme),
+) -> User:
+    """
+    FastAPI dependency requiring an authenticated administrator.
+    Validates both JWT claims ('role' & 'scope') and live database role.
+    """
+    token = bearer_token or request.cookies.get("admin_access_token")
+    user, payload = _decode_user_from_token(token, db)
+
+    if (
+        getattr(user, "role", "user") != "admin"
+        or payload.get("role") != "admin"
+        or payload.get("scope") != "admin"
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Administrator privileges required.",
         )
 
     return user
@@ -152,19 +191,113 @@ def login(
         secure=False,  # Set True in HTTPS production
         path="/",
     )
+    record_activity(
+        db,
+        action="user.login",
+        actor_user_id=user.id,
+        actor_email=user.email,
+        actor_role="user",
+        target_type="user",
+        target_id=str(user.id),
+        details="User logged in.",
+    )
     return token_resp
 
 
 @router.post("/logout", response_model=LogoutResponse)
 def logout(
     response: Response,
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> LogoutResponse:
     """
     Log out the current user session and clear authentication cookie.
     """
     response.delete_cookie(key="access_token", path="/")
+    record_activity(
+        db,
+        action="user.logout",
+        actor_user_id=current_user.id,
+        actor_email=current_user.email,
+        actor_role="user",
+        target_type="user",
+        target_id=str(current_user.id),
+        details="User logged out.",
+    )
     return LogoutResponse(message="Successfully logged out.")
+
+
+@router.post("/admin/login", response_model=TokenResponse)
+def admin_login(
+    login_data: LoginRequest,
+    response: Response,
+    db: Session = Depends(get_db),
+) -> TokenResponse:
+    """
+    Authenticate the predefined administrator against backend environment credentials
+    and issue an admin-scoped JWT token and separate HttpOnly cookie.
+    """
+    admin_user = auth_service.authenticate_admin(db, login_data.email, login_data.password)
+    token_resp = auth_service.create_user_tokens(admin_user)
+    token_resp.user = _build_user_response(admin_user)
+
+    response.set_cookie(
+        key="admin_access_token",
+        value=token_resp.access_token,
+        httponly=True,
+        max_age=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+        samesite="lax",
+        secure=False,
+        path="/",
+    )
+    record_activity(
+        db,
+        action="admin.login",
+        actor_user_id=admin_user.id,
+        actor_email=admin_user.email,
+        actor_role="admin",
+        target_type="user",
+        target_id=str(admin_user.id),
+        details="Administrator logged in.",
+    )
+    return token_resp
+
+
+@router.post("/admin/logout", response_model=LogoutResponse)
+def admin_logout(
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+    bearer_token: Optional[str] = Depends(oauth2_scheme),
+) -> LogoutResponse:
+    """Clear the administrator authentication cookie and log logout when authenticated."""
+    token = bearer_token or request.cookies.get("admin_access_token")
+    if token:
+        try:
+            admin_user, payload = _decode_user_from_token(token, db)
+            if payload.get("scope") == "admin" and admin_user.role == "admin":
+                record_activity(
+                    db,
+                    action="admin.logout",
+                    actor_user_id=admin_user.id,
+                    actor_email=admin_user.email,
+                    actor_role="admin",
+                    target_type="user",
+                    target_id=str(admin_user.id),
+                    details="Administrator logged out.",
+                )
+        except HTTPException:
+            pass
+    response.delete_cookie(key="admin_access_token", path="/")
+    return LogoutResponse(message="Administrator logged out successfully.")
+
+
+@router.get("/admin/me", response_model=UserResponse)
+def get_admin_me(
+    current_admin: User = Depends(get_current_admin),
+) -> UserResponse:
+    """Verify and return the currently authenticated administrator."""
+    return _build_user_response(current_admin)
 
 
 @router.post("/forgot-password", response_model=ForgotPasswordResponse)

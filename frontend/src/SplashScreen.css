@@ -1,0 +1,228 @@
+.splash-page {
+  min-height: 100vh;
+  background: #f6f8fa;
+  color: #172b3a;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 24px;
+  font-family: 'DM Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+
+.splash-container {
+  width: 100%;
+  max-width: 920px;
+}
+
+.splash-header {
+  text-align: center;
+  margin-bottom: 44px;
+}
+
+.splash-brand-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 24px;
+  text-align: left;
+}
+
+.splash-logo {
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  background: #172b3a;
+  color: #ffffff;
+  font-size: 26px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 8px 20px rgba(23, 43, 58, 0.14);
+}
+
+.splash-brand-text {
+  display: flex;
+  flex-direction: column;
+}
+
+.splash-brand-name {
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #172b3a;
+  line-height: 1.15;
+}
+
+.splash-brand-tagline {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: #138a78;
+  margin-top: 3px;
+}
+
+.splash-title {
+  margin: 0 0 12px;
+  font-size: 38px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: #172b3a;
+}
+
+.splash-subtitle {
+  margin: 0 auto;
+  max-width: 560px;
+  font-size: 17px;
+  line-height: 1.55;
+  color: #556572;
+}
+
+.splash-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+}
+
+.splash-option-card {
+  background: #ffffff;
+  border: 1px solid #dfe6ec;
+  border-radius: 18px;
+  padding: 32px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 24px;
+  box-shadow: 0 10px 30px rgba(23, 43, 58, 0.05);
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.splash-option-card:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 16px 38px rgba(23, 43, 58, 0.1);
+}
+
+.splash-option-user:hover {
+  border-color: #138a78;
+}
+
+.splash-option-admin:hover {
+  border-color: #172b3a;
+}
+
+.splash-option-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.splash-role-badge {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  padding: 5px 11px;
+  border-radius: 999px;
+}
+
+.splash-role-badge-user {
+  background: #e6f5f2;
+  color: #0e6f60;
+}
+
+.splash-role-badge-admin {
+  background: #e8eef3;
+  color: #172b3a;
+}
+
+.splash-role-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.splash-role-icon-user {
+  background: #f0f9f7;
+  color: #138a78;
+}
+
+.splash-role-icon-admin {
+  background: #f1f5f8;
+  color: #172b3a;
+}
+
+.splash-option-body h2 {
+  margin: 0 0 10px;
+  font-size: 22px;
+  font-weight: 700;
+  color: #172b3a;
+}
+
+.splash-option-body p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.6;
+  color: #5b6b78;
+}
+
+.splash-btn {
+  width: 100%;
+  height: 50px;
+  border: none;
+  border-radius: 10px;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  transition: background 0.2s ease, transform 0.15s ease;
+}
+
+.splash-btn-user {
+  background: #138a78;
+  color: #ffffff;
+}
+
+.splash-btn-user:hover {
+  background: #0f7162;
+}
+
+.splash-btn-admin {
+  background: #172b3a;
+  color: #ffffff;
+}
+
+.splash-btn-admin:hover {
+  background: #0f1e29;
+}
+
+.splash-btn-arrow {
+  transition: transform 0.18s ease;
+}
+
+.splash-btn:hover .splash-btn-arrow {
+  transform: translateX(3px);
+}
+
+@media (max-width: 768px) {
+  .splash-title {
+    font-size: 30px;
+  }
+
+  .splash-subtitle {
+    font-size: 15px;
+  }
+
+  .splash-options {
+    grid-template-columns: 1fr;
+  }
+
+  .splash-option-card {
+    padding: 24px;
+  }
+}

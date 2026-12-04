@@ -10,6 +10,7 @@ Manages:
 """
 
 import logging
+import re
 from typing import Dict, List, Optional, Set, Union
 
 from .doc_processing.vector_store import VectorStore
@@ -20,6 +21,90 @@ from .retrieval.abstention import get_abstention_message, should_abstain
 from .retrieval.retriever import QueryIntent, Retriever, detect_intent
 
 logger = logging.getLogger(__name__)
+
+_STOPWORDS = {
+    "a", "an", "and", "are", "as", "at", "be", "been", "being", "but", "by",
+    "can", "could", "did", "do", "does", "for", "from", "had", "has", "have",
+    "he", "her", "here", "his", "how", "i", "if", "in", "into", "is", "it",
+    "its", "may", "might", "more", "most", "must", "no", "not", "of", "on",
+    "or", "our", "out", "she", "should", "so", "some", "such", "than", "that",
+    "the", "their", "them", "then", "there", "these", "they", "this", "those",
+    "through", "to", "too", "under", "up", "use", "used", "using", "was", "we",
+    "were", "what", "when", "where", "which", "who", "why", "will", "with",
+    "would", "you", "your",
+}
+
+
+def _meaningful_tokens(text: str) -> Set[str]:
+    if not text:
+        return set()
+    return {
+        t for t in re.findall(r"[a-z0-9][a-z0-9_\-]{1,}", text.lower())
+        if t not in _STOPWORDS and len(t) >= 2
+    }
+
+
+def _filter_relevant_results(results: List[Dict], intent: str) -> List[Dict]:
+    """
+    Exclude trailing low-relevance chunks so only retrieved passages actually
+    pertinent to the query enter the prompt context and highlighted sources.
+    """
+    if not results:
+        return []
+    if intent in (QueryIntent.SUMMARY, QueryIntent.TOPICS, QueryIntent.PAGE_SPECIFIC):
+        return results
+
+    best_score = float(results[0].get("score") or 0.0)
+    min_keep_score = max(0.18, best_score * 0.45)
+
+    filtered = [
+        r for idx, r in enumerate(results)
+        if idx == 0 or float(r.get("score") or 0.0) >= min_keep_score
+    ]
+    return filtered
+
+
+def _extract_relevant_passages(chunk_text: str, question: str, answer: str) -> str:
+    """
+    When a single retrieved chunk spans multiple paragraphs or several sentences,
+    narrow the highlight target to the passage(s) inside that chunk that actually
+    support the question/answer so unrelated paragraphs on the page stay unhighlighted.
+    """
+    text = (chunk_text or "").strip()
+    if not text or len(text) <= 220:
+        return text
+
+    ref_tokens = _meaningful_tokens(question) | _meaningful_tokens(answer)
+    if not ref_tokens:
+        return text
+
+    # Prefer paragraph granularity first, then sentences if chunk is one block
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n+", text) if p.strip()]
+    units = (
+        paragraphs
+        if len(paragraphs) >= 2
+        else [s.strip() for s in re.split(r"(?<=[\.\!\?])\s+", text) if s.strip()]
+    )
+
+    if len(units) < 2:
+        return text
+
+    scored = []
+    for unit in units:
+        u_tokens = _meaningful_tokens(unit)
+        overlap = len(u_tokens & ref_tokens)
+        scored.append((unit, overlap))
+
+    max_overlap = max(score for _, score in scored)
+    if max_overlap <= 0:
+        return text
+
+    threshold = max(1, int(max_overlap * 0.40))
+    selected = [unit for unit, score in scored if score >= threshold]
+    if not selected or len(selected) == len(units):
+        return text
+
+    return "\n\n".join(selected)
 
 
 class RAGPipeline:
@@ -84,6 +169,9 @@ class RAGPipeline:
                 "retrieved_chunks": 0
             }
 
+        # Filter out low-relevance trailing chunks so unrelated passages are not cited/highlighted
+        results = _filter_relevant_results(results, intent=intent)
+
         # 3. Construct rich context (up to 24,000 characters)
         context = build_context(results, max_characters=24000)
 
@@ -102,22 +190,45 @@ class RAGPipeline:
         generator = self._get_generator()
         answer = await generator.generate(prompt)
 
-        # 7. Collect sources with valid page and filename
+        # 7. Collect sources actually used as context with complete location & focused highlight text
         sources = []
         seen_source_keys = set()
+        seen_texts = set()
         for r in results:
-            src = r.get("source") or "Document"
-            pg = r.get("page")
+            chunk_txt = (r.get("chunk_text") or r.get("text") or "").strip()
+            if not chunk_txt:
+                continue
+            doc_id = str(r.get("document_id")) if r.get("document_id") is not None else None
+            dedupe_text_key = (doc_id, chunk_txt.lower())
+            if dedupe_text_key in seen_texts:
+                continue
+            seen_texts.add(dedupe_text_key)
+
+            highlight_txt = (
+                chunk_txt
+                if intent in (QueryIntent.SUMMARY, QueryIntent.TOPICS)
+                else _extract_relevant_passages(chunk_txt, clean_question, answer)
+            )
+
+            src = r.get("filename") or r.get("source") or "Document"
+            pg = r.get("page_number") if r.get("page_number") is not None else r.get("page")
             cid = r.get("chunk_id")
             score = r.get("score")
-            key = (src, pg, cid)
+            key = (doc_id, src, pg, cid)
             if key not in seen_source_keys:
                 seen_source_keys.add(key)
                 sources.append({
+                    "document_id": doc_id,
+                    "filename": src,
                     "source": src,
+                    "page_number": pg,
                     "page": pg,
                     "chunk_id": cid,
-                    "score": score
+                    "chunk_text": chunk_txt,
+                    "highlight_text": highlight_txt,
+                    "start_char": r.get("start_char"),
+                    "end_char": r.get("end_char"),
+                    "score": score,
                 })
 
         return {
@@ -227,17 +338,25 @@ FINAL DOCUMENT SUMMARY:
 """
             summary = await generator.generate(final_prompt)
 
-        # Format sources with unique pages
+        # Format sources with unique pages while preserving document_id & chunk_text
         sources = []
         seen_pages = set()
         for c in chunks:
-            pg = c.get("page")
+            pg = c.get("page_number") if c.get("page_number") is not None else c.get("page")
             if pg not in seen_pages:
                 seen_pages.add(pg)
+                fname = c.get("filename") or c.get("source") or doc_filename
+                doc_id_val = str(c.get("document_id") or document_id)
                 sources.append({
-                    "source": c.get("source") or doc_filename,
+                    "document_id": doc_id_val,
+                    "filename": fname,
+                    "source": fname,
+                    "page_number": pg,
                     "page": pg,
                     "chunk_id": c.get("chunk_id"),
+                    "chunk_text": (c.get("chunk_text") or c.get("text") or "").strip(),
+                    "start_char": c.get("start_char"),
+                    "end_char": c.get("end_char"),
                     "score": None
                 })
 

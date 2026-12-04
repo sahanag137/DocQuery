@@ -6,7 +6,7 @@ Environment variables can override any setting here or via a .env file.
 """
 
 from pathlib import Path
-from typing import List, Set
+from typing import List, Optional, Set
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -42,6 +42,10 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 24 hours
     PASSWORD_RESET_TOKEN_EXPIRE_MINUTES: int = 30
 
+    # Predefined Administrator Credentials (must be configured via backend environment/.env)
+    ADMIN_EMAIL: Optional[str] = None
+    ADMIN_PASSWORD: Optional[str] = None
+
     # Database
     DATABASE_URL: str = DEFAULT_DATABASE_URL
 
@@ -57,8 +61,8 @@ class Settings(BaseSettings):
     ALLOWED_AVATAR_EXTENSIONS: Set[str] = {".png", ".jpg", ".jpeg", ".webp"}
 
     # Pipeline & RAG Configuration
-    CHUNK_SIZE: int = 1000
-    CHUNK_OVERLAP: int = 150
+    CHUNK_SIZE: int = 500
+    CHUNK_OVERLAP: int = 80
     EMBEDDING_MODEL: str = "all-MiniLM-L6-v2"
     LLM_MODEL: str = "openai/gpt-4o-mini"
 

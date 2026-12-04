@@ -181,3 +181,21 @@
     padding: 30px 23px;
   }
 }
+
+.auth-back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: none;
+  border: none;
+  padding: 0;
+  margin-bottom: 18px;
+  color: #5b6b78;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.auth-back-link:hover:not(:disabled) {
+  color: #138a78;
+}

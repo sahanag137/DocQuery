@@ -18,10 +18,10 @@ def _extract_pdf_pages(file_path: Path) -> List[Dict]:
     """Extract pages from a PDF file using PyMuPDF (fitz) with pypdf fallback."""
     pages = []
 
-    # 1. Primary method: PyMuPDF (fitz)
+    # 1. Primary method: PyMuPDF
     try:
-        import fitz
-        doc = fitz.open(str(file_path))
+        import pymupdf
+        doc = pymupdf.open(str(file_path))
         try:
             for page_number, page in enumerate(doc, start=1):
                 text = page.get_text("text").strip()

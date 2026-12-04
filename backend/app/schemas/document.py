@@ -5,7 +5,7 @@ Pydantic schemas for Document operations.
 """
 
 from datetime import datetime
-from typing import Optional
+from typing import List, Optional, Union
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -48,3 +48,39 @@ class DocumentUploadResponse(BaseModel):
 class DocumentAssociateRequest(BaseModel):
     """Request payload to associate an existing document with a conversation."""
     document_id: str = Field(..., description="The ID (integer id or UUID string) of the document to associate")
+
+
+class HighlightTargetRequest(BaseModel):
+    """A single retrieved chunk target to locate and highlight inside a PDF."""
+    chunk_id: Optional[Union[int, str]] = None
+    page_number: int = Field(default=1, ge=1)
+    chunk_text: Optional[str] = None
+    highlight_text: Optional[str] = None
+    is_active: bool = False
+
+
+class DocumentHighlightRequest(BaseModel):
+    """Request payload containing one or more chunk targets to highlight in a PDF."""
+    targets: List[HighlightTargetRequest] = Field(default_factory=list)
+
+
+class HighlightTargetResult(BaseModel):
+    """Highlighting result status for an individual target chunk."""
+    chunk_id: Optional[Union[int, str]] = None
+    page_number: int
+    matched: bool
+    match_type: str
+    highlight_count: int = 0
+    is_scanned: bool = False
+    reason: str = ""
+
+
+class DocumentHighlightResponse(BaseModel):
+    """Response metadata and URL for viewing a highlighted PDF."""
+    document_id: str
+    filename: str
+    total_pages: int
+    is_pdf: bool
+    highlight_id: Optional[str] = None
+    highlighted_pdf_url: Optional[str] = None
+    results: List[HighlightTargetResult] = Field(default_factory=list)

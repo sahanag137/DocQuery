@@ -35,11 +35,13 @@ def build_context(
         if not cleaned_text:
             continue
 
-        # Simple deduplication check on prefix
-        preview_key = cleaned_text[:120].lower()
-        if preview_key in seen_texts:
+        # Deduplicate identical chunks within the same document without dropping
+        # distinct documents that happen to share an opening header/boilerplate
+        doc_key = str(result.get("document_id") or source)
+        dedupe_key = (doc_key, cleaned_text.lower())
+        if dedupe_key in seen_texts:
             continue
-        seen_texts.add(preview_key)
+        seen_texts.add(dedupe_key)
 
         block = (
             f"[Document: {source} | Page: {page}]\n"

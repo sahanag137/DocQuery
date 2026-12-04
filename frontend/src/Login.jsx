@@ -7,7 +7,7 @@ const API_BASE_URL =
   import.meta.env.VITE_API_URL ||
   "http://127.0.0.1:8000";
 
-function Login({ onLogin, onSignupClick, onForgotPassword }) {
+function Login({ onLogin, onSignupClick, onForgotPassword, onBackToSplash }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -84,6 +84,16 @@ function Login({ onLogin, onSignupClick, onForgotPassword }) {
   return (
     <main className="login-page">
       <section className="login-card">
+        {onBackToSplash && (
+          <button
+            type="button"
+            className="auth-back-link"
+            onClick={onBackToSplash}
+            disabled={loading}
+          >
+            &larr; Back to role selection
+          </button>
+        )}
         <div className="login-brand">
           <div className="login-logo">D</div>
           <h1>DocQuery</h1>

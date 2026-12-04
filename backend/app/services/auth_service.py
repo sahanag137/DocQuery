@@ -7,6 +7,8 @@ and secure password recovery workflows.
 """
 
 from datetime import datetime, timedelta, timezone
+import os
+import secrets
 from typing import Optional, Tuple
 
 from fastapi import HTTPException, status
@@ -27,6 +29,64 @@ from app.models.user import User
 from app.models.user_settings import UserSettings
 from app.schemas.auth import SignUpRequest, TokenResponse
 from app.schemas.user import UserResponse, UserSettingsResponse
+from app.services.activity_service import record_activity
+
+
+def get_configured_admin_credentials() -> Tuple[Optional[str], Optional[str]]:
+    """
+    Read predefined administrator credentials from backend settings or environment.
+    Returns (None, None) if either variable is unconfigured.
+    """
+    admin_email = (settings.ADMIN_EMAIL or os.getenv("ADMIN_EMAIL") or "").strip()
+    admin_password = settings.ADMIN_PASSWORD or os.getenv("ADMIN_PASSWORD") or ""
+    if not admin_email or not admin_password:
+        return None, None
+    return admin_email.lower(), admin_password
+
+
+def ensure_predefined_admin(db: Session) -> Optional[User]:
+    """
+    Initialize or synchronize the single predefined administrator account from
+    backend environment variables without ever creating an insecure default.
+    """
+    admin_email, admin_password = get_configured_admin_credentials()
+    if not admin_email or not admin_password:
+        return None
+
+    admin_user = db.execute(
+        select(User).where(User.email == admin_email)
+    ).scalar_one_or_none()
+
+    if not admin_user:
+        admin_user = User(
+            full_name="System Administrator",
+            email=admin_email,
+            hashed_password=get_password_hash(admin_password),
+            role="admin",
+            is_active=True,
+        )
+        db.add(admin_user)
+        db.flush()
+        db.add(UserSettings(user_id=admin_user.id, theme="light", language="en"))
+        db.commit()
+        db.refresh(admin_user)
+        return admin_user
+
+    changed = False
+    if admin_user.role != "admin":
+        admin_user.role = "admin"
+        changed = True
+    if not admin_user.is_active:
+        admin_user.is_active = True
+        changed = True
+    if not verify_password(admin_password, admin_user.hashed_password):
+        admin_user.hashed_password = get_password_hash(admin_password)
+        changed = True
+
+    if changed:
+        db.commit()
+        db.refresh(admin_user)
+    return admin_user
 
 
 def register_user(db: Session, signup_data: SignUpRequest) -> User:
@@ -46,8 +106,14 @@ def register_user(db: Session, signup_data: SignUpRequest) -> User:
             detail=msg,
         )
 
-    # 2. Check for duplicate email
+    # 2. Check for duplicate or reserved admin email
     email_clean = signup_data.email.lower().strip()
+    admin_email, _ = get_configured_admin_credentials()
+    if admin_email and email_clean == admin_email:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This email address is reserved and cannot be registered.",
+        )
 
     existing_user = db.execute(
         select(User).where(User.email == email_clean)
@@ -59,13 +125,14 @@ def register_user(db: Session, signup_data: SignUpRequest) -> User:
             detail="A user with this email address already exists.",
         )
 
-    # 3. Create user
+    # 3. Create user (always locked to 'user' role)
     hashed_pwd = get_password_hash(signup_data.password)
 
     new_user = User(
         full_name=signup_data.full_name.strip(),
         email=email_clean,
         hashed_password=hashed_pwd,
+        role="user",
         is_active=True,
     )
 
@@ -93,6 +160,17 @@ def register_user(db: Session, signup_data: SignUpRequest) -> User:
         db.commit()
         db.refresh(new_user)
 
+        record_activity(
+            db,
+            action="user.register",
+            actor_user_id=new_user.id,
+            actor_email=new_user.email,
+            actor_role="user",
+            target_type="user",
+            target_id=str(new_user.id),
+            details="New user registered.",
+        )
+
         return new_user
 
     except Exception:
@@ -102,27 +180,28 @@ def register_user(db: Session, signup_data: SignUpRequest) -> User:
 
 def authenticate_user(db: Session, email: str, password: str) -> User:
     """
-    Authenticate a user by email and password.
+    Authenticate a normal user by email and password.
+    Rejects administrator accounts from signing into the user workspace.
     """
 
     email_clean = email.lower().strip()
+    admin_email, _ = get_configured_admin_credentials()
 
     user = db.execute(
         select(User).where(User.email == email_clean)
     ).scalar_one_or_none()
 
-    if not user:
+    if not user or not verify_password(password, user.hashed_password):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password.",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    if not verify_password(password, user.hashed_password):
+    if user.role == "admin" or (admin_email and email_clean == admin_email):
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid email or password.",
-            headers={"WWW-Authenticate": "Bearer"},
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Administrator accounts must sign in on the Administrator Login page.",
         )
 
     if not user.is_active:
@@ -134,10 +213,50 @@ def authenticate_user(db: Session, email: str, password: str) -> User:
     return user
 
 
-def create_user_tokens(user: User) -> TokenResponse:
-    """Generate an access token for an authenticated user."""
+def authenticate_admin(db: Session, email: str, password: str) -> User:
+    """
+    Authenticate the predefined administrator against backend-configured
+    ADMIN_EMAIL and ADMIN_PASSWORD environment variables.
+    """
+    admin_email, admin_password = get_configured_admin_credentials()
+    if not admin_email or not admin_password:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Administrator authentication is not configured. Set ADMIN_EMAIL and ADMIN_PASSWORD on the backend.",
+        )
 
-    access_token = create_access_token(subject=user.id)
+    email_clean = (email or "").lower().strip()
+    admin_user = ensure_predefined_admin(db)
+
+    email_matches = secrets.compare_digest(email_clean, admin_email)
+    password_matches = bool(
+        admin_user and password and verify_password(password, admin_user.hashed_password)
+    )
+
+    if not (email_matches and password_matches):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid administrator credentials.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    if not admin_user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Administrator account is inactive.",
+        )
+
+    return admin_user
+
+
+def create_user_tokens(user: User) -> TokenResponse:
+    """Generate a role-scoped access token for an authenticated user or admin."""
+    role = getattr(user, "role", "user") or "user"
+    scope = "admin" if role == "admin" else "user"
+    access_token = create_access_token(
+        subject=user.id,
+        extra_claims={"role": role, "scope": scope},
+    )
 
     settings_resp = None
 
@@ -154,6 +273,7 @@ def create_user_tokens(user: User) -> TokenResponse:
         id=user.id,
         full_name=user.full_name,
         email=user.email,
+        role=role,
         avatar_path=user.avatar_path,
         is_active=user.is_active,
         created_at=user.created_at,

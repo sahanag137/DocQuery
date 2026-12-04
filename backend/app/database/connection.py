@@ -67,6 +67,23 @@ def _migrate_existing_tables() -> None:
 
     with engine.connect() as conn:
         # ------------------------------------------------------------------ #
+        # users table: add 'role' column if missing                           #
+        # ------------------------------------------------------------------ #
+        users_table = conn.execute(
+            text("SELECT name FROM sqlite_master WHERE type='table' AND name='users'")
+        ).scalar_one_or_none()
+
+        if users_table:
+            user_cols = [
+                row[1] for row in conn.execute(text("PRAGMA table_info(users)")).fetchall()
+            ]
+            if "role" not in user_cols:
+                conn.execute(
+                    text("ALTER TABLE users ADD COLUMN role VARCHAR(32) NOT NULL DEFAULT 'user'")
+                )
+            conn.commit()
+
+        # ------------------------------------------------------------------ #
         # conversations table: add 'category' column if missing               #
         # ------------------------------------------------------------------ #
         conv_table = conn.execute(

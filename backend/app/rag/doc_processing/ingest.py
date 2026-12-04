@@ -53,6 +53,7 @@ def ingest_document(
 
     for chunk in chunks:
         chunk["source"] = file_name
+        chunk["filename"] = file_name
         chunk["document_id"] = str(document_id)
         chunk["user_id"] = int(user_id)
 
