@@ -31,3 +31,44 @@ data/indexes/*
 # OS files
 .DS_Store
 Thumbs.db
+
+# Python
+__pycache__/
+*.py[cod]
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Database files
+*.db
+*.sqlite
+*.sqlite3
+
+# Frontend dependencies and builds
+node_modules/
+dist/
+.vite/
+
+# Uploaded documents and generated data
+data/documents/*
+!data/documents/.gitkeep
+
+data/indexes/*
+!data/indexes/.gitkeep
+
+data/processed/*
+!data/processed/.gitkeep
+
+# IDE
+.vscode/
+
+# OS files
+.DS_Store
+Thumbs.db
