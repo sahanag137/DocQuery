@@ -50,6 +50,7 @@ cors_origins = list(settings.CORS_ORIGINS)
 for origin in [
     "http://localhost:5173",
     "http://127.0.0.1:5173",
+    "https://doc-query-aiet4.vercel.app",
 ]:
     if origin not in cors_origins:
         cors_origins.append(origin)
