@@ -46,10 +46,10 @@ app = FastAPI(
 # Configure CORS.
 # Preserve existing configured origins and allow local Vite frontend.
 cors_origins = list(settings.CORS_ORIGINS)
-
 for origin in [
     "http://localhost:5173",
     "http://127.0.0.1:5173",
+    "https://doc-query-alpha.vercel.app",
     "https://doc-query-aiet4.vercel.app",
     "https://doc-query-6bvd238mp-aiet4.vercel.app",
 ]:
