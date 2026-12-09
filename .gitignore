@@ -1,4 +1,5 @@
-
+# Backend storage
+backend/storage/
 # Python
 __pycache__/
 *.py[cod]
