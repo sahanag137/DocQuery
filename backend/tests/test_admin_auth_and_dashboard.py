@@ -343,13 +343,21 @@ def test_monitoring_honest_configured_vs_operational_and_logout(
     client: TestClient, admin_session, monkeypatch
 ):
     """Monitoring reports real DB probe + distinguishes missing vs configured LLM key; logout works."""
+    monkeypatch.setenv("LLM_PROVIDER", "groq")
+    monkeypatch.setattr(settings, "LLM_PROVIDER", "groq")
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.setattr(settings, "GROQ_API_KEY", None)
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setattr(settings, "OPENROUTER_API_KEY", None)
     mon_unconf = client.get("/admin/monitoring", headers=admin_session["headers"]).json()
     assert mon_unconf["components"]["database"]["status"] == "operational"
     assert mon_unconf["components"]["llm_api"]["status"] == "not_configured"
+    assert mon_unconf["components"]["llm_api"]["provider"] == "groq"
 
     # Settings must not leak secrets
     cfg = client.get("/admin/settings", headers=admin_session["headers"]).json()
+    assert cfg["llm_provider"] == "groq"
+    assert cfg["llm_api_configured"] is False
     assert cfg["openrouter_configured"] is False
     assert cfg["admin_credentials_configured"] is True
     assert "password" not in str(cfg).lower() or "access_token" in str(cfg).lower()

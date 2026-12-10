@@ -14,6 +14,7 @@ from ..doc_processing.vector_store import VectorStore
 
 
 class QueryIntent:
+    EXHAUSTIVE = "exhaustive"
     SUMMARY = "summary"
     TOPICS = "topics"
     PAGE_SPECIFIC = "page_specific"
@@ -29,6 +30,51 @@ def detect_intent(query: str) -> Tuple[str, Dict]:
     """
     q_lower = query.lower().strip()
     meta = {}
+
+    # 0. Exhaustive / full-document structural & enumeration check
+    # Checked BEFORE page_specific so queries contrasting a single page
+    # (e.g., "not just page 5, analyze the full PDF") still run exhaustive analysis.
+    exhaustive_phrases = (
+        "table of contents",
+        "complete toc",
+        "full toc",
+        "all chapters",
+        "every chapter",
+        "all sections",
+        "every section",
+        "all subsections",
+        "every subsection",
+        "all headings",
+        "every heading",
+        "all subheadings",
+        "complete list",
+        "all tables",
+        "list of tables",
+        "all figures",
+        "list of figures",
+        "entire pdf",
+        "entire document",
+        "entire report",
+        "full pdf",
+        "full document",
+        "full report",
+        "whole document",
+        "whole pdf",
+        "first page to last",
+        "first page to the last",
+        "all pages",
+        "analyse the entire",
+        "analyze the entire",
+    )
+    exhaustive_regexes = (
+        r"\b(all|every|complete|full|entire)\b.{0,40}\b(chapters?|sections?|subsections?|headings?|subheadings?|tables?|lists?|enumerations?|contents?|pages?)\b",
+        r"\bfrom\s+page\s*1\s+to\b",
+        r"\bnot\s+just\b.{0,30}\bpage\s*\d+\b",
+    )
+    if any(phrase in q_lower for phrase in exhaustive_phrases) or any(
+        re.search(pat, q_lower) for pat in exhaustive_regexes
+    ):
+        return QueryIntent.EXHAUSTIVE, meta
 
     # 1. Page-specific check: e.g. "page 4", "on page 12", "page number 3"
     page_match = re.search(r"\bpage\s*(?:no\.?|number)?\s*(\d+)\b", q_lower)
@@ -138,6 +184,13 @@ class Retriever:
             return []
 
         intent, meta = detect_intent(clean_query)
+
+        # STRATEGY 0: Exhaustive / full-document analysis returns all chunks in reading order
+        if intent == QueryIntent.EXHAUSTIVE:
+            all_chunks = self.store.get_all_chunks(document_ids)
+            for c in all_chunks:
+                c["score"] = 0.95
+            return all_chunks
 
         # STRATEGY 1: Page-specific query
         if intent == QueryIntent.PAGE_SPECIFIC:

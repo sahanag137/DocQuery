@@ -7,6 +7,7 @@ affect production data.
 """
 
 from pathlib import Path
+import os
 import tempfile
 from typing import Dict, Generator
 
@@ -42,6 +43,18 @@ def test_temp_dir() -> Generator[Path, None, None]:
         settings.DOCUMENTS_DIR = orig_doc_dir
         settings.AVATARS_DIR = orig_avatar_dir
         settings.STORAGE_DIR = orig_storage_dir
+
+
+@pytest.fixture(autouse=True)
+def _default_test_llm_env(monkeypatch):
+    """
+    Provide a safe placeholder GROQ_API_KEY during offline mocked tests unless
+    explicitly cleared or overridden by a dedicated configuration test.
+    """
+    if not (os.getenv("GROQ_API_KEY") or settings.GROQ_API_KEY):
+        monkeypatch.setenv("GROQ_API_KEY", "gsk_pytest_placeholder")
+    monkeypatch.setenv("LLM_PROVIDER", "groq")
+    monkeypatch.setattr(settings, "LLM_PROVIDER", "groq")
 
 
 @pytest.fixture(scope="function")

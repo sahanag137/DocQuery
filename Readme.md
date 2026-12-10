@@ -13,7 +13,7 @@ It uses **Retrieval-Augmented Generation (RAG)** to retrieve relevant informatio
 - **Document Upload:** Users can upload PDF, TXT and Markdown files.
 - **Document Processing:** Uploaded documents are extracted, divided into smaller chunks and prepared for searching.
 - **Semantic Search:** Uses sentence embeddings and FAISS to find relevant information from documents.
-- **AI-Based Question Answering:** Uses an LLM through OpenRouter to generate answers from retrieved document content.
+- **AI-Based Question Answering:** Uses a hosted LLM via Groq (configurable via `LLM_PROVIDER` and `LLM_MODEL`, with optional OpenRouter rollback) to generate grounded answers from retrieved document content.
 - **Source References:** Displays the sources used to generate an answer.
 - **Multiple Document Search:** Retrieves information across uploaded documents to answer questions.
 - **Answer Validation:** Includes an abstention mechanism to avoid generating answers when relevant information is not available.
@@ -39,7 +39,7 @@ It uses **Retrieval-Augmented Generation (RAG)** to retrieve relevant informatio
 - Sentence Transformers
 - all-MiniLM-L6-v2
 - FAISS
-- OpenRouter API
+- Groq API (default, with optional OpenRouter rollback)
 - LLM-based answer generation
 
 ### Database and Storage
@@ -58,7 +58,7 @@ DocQuery follows a Retrieval-Augmented Generation workflow.
 5. **Vector Storage:** The embeddings are stored and indexed using FAISS.
 6. **Question Processing:** When a user asks a question, the system converts it into an embedding.
 7. **Relevant Chunk Retrieval:** FAISS searches for the most relevant chunks from the available documents.
-8. **Answer Generation:** The retrieved context is passed to the LLM through OpenRouter.
+8. **Answer Generation:** The retrieved context is passed to the configured LLM provider (Groq by default).
 9. **Source Display:** The generated answer is presented along with its supporting source references.
 
 ## Project Structure
@@ -127,7 +127,7 @@ Install the required Python packages:
 pip install -r requirements.txt
 ```
 
-Configure the required environment variables in the backend configuration. Add your OpenRouter API key and the admin credentials using environment variables. Do not upload your `.env` file to GitHub.
+Configure the required environment variables in the backend configuration. Add your Groq API key (`GROQ_API_KEY`, or `OPENROUTER_API_KEY` if setting `LLM_PROVIDER=openrouter`) and the admin credentials using environment variables. Do not upload your `.env` file to GitHub.
 
 Start the backend server:
 

@@ -18,6 +18,11 @@ from app.core.config import settings
 from app.database.connection import get_db
 from app.models.query_log import QueryLog
 from app.models.user import User
+from app.rag.generation.generator import (
+    LLMConfigurationError,
+    LLMProviderError,
+    LLMRateLimitError,
+)
 from app.rag.pipeline import RAGPipeline
 from app.rag.retrieval.abstention import get_abstention_message
 from app.schemas.chat import MessageCreate
@@ -28,6 +33,46 @@ from app.services.activity_service import record_activity
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/query", tags=["query"])
+
+
+def _record_failed_query(
+    db: Session,
+    *,
+    user: User,
+    conversation_id: int,
+    document_ids: Set[str] | list[str],
+    elapsed_ms: int,
+    error: Exception,
+    log_activity: bool = True,
+) -> None:
+    """Safely record failed query metrics and activity without masking upstream errors."""
+    try:
+        db.add(
+            QueryLog(
+                user_id=user.id,
+                conversation_id=conversation_id,
+                document_ids_json=json.dumps(sorted([str(d) for d in document_ids])),
+                status="failed",
+                response_time_ms=elapsed_ms,
+                retrieved_chunks=0,
+                error_message=str(error)[:240],
+            )
+        )
+        if log_activity:
+            record_activity(
+                db,
+                action="query.failed",
+                actor_user_id=user.id,
+                actor_email=user.email,
+                actor_role=user.role,
+                target_type="conversation",
+                target_id=str(conversation_id),
+                details=f"Query failed: {type(error).__name__}",
+                commit=False,
+            )
+        db.commit()
+    except Exception:
+        db.rollback()
 
 
 @router.post(
@@ -114,7 +159,9 @@ async def query_documents(
     start_time = time.perf_counter()
     try:
         pipeline = RAGPipeline(
-            storage_dir=str(storage_dir)
+            storage_dir=str(storage_dir),
+            provider=settings.LLM_PROVIDER,
+            model=settings.LLM_MODEL,
         )
 
         result = await pipeline.ask(
@@ -164,38 +211,56 @@ async def query_documents(
     except HTTPException:
         raise
 
+    except LLMRateLimitError as error:
+        elapsed_ms = max(0, int((time.perf_counter() - start_time) * 1000))
+        logger.warning("LLM rate limit for conversation %s: %s", conversation_id, error)
+        _record_failed_query(
+            db,
+            user=current_user,
+            conversation_id=conversation_id,
+            document_ids=document_ids,
+            elapsed_ms=elapsed_ms,
+            error=error,
+        )
+        headers = {}
+        if error.retry_after is not None:
+            headers["Retry-After"] = str(int(max(1, round(error.retry_after))))
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=str(error),
+            headers=headers or None,
+        ) from error
+
+    except (LLMConfigurationError, LLMProviderError) as error:
+        elapsed_ms = max(0, int((time.perf_counter() - start_time) * 1000))
+        logger.warning("LLM provider error for conversation %s: %s", conversation_id, error)
+        _record_failed_query(
+            db,
+            user=current_user,
+            conversation_id=conversation_id,
+            document_ids=document_ids,
+            elapsed_ms=elapsed_ms,
+            error=error,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(error),
+        ) from error
+
     except Exception as error:
         elapsed_ms = max(0, int((time.perf_counter() - start_time) * 1000))
         logger.exception(
             "Document query failed for conversation %s: %s",
             conversation_id, error
         )
-        try:
-            db.add(
-                QueryLog(
-                    user_id=current_user.id,
-                    conversation_id=conversation_id,
-                    document_ids_json=json.dumps(sorted(list(document_ids))),
-                    status="failed",
-                    response_time_ms=elapsed_ms,
-                    retrieved_chunks=0,
-                    error_message=str(error)[:240],
-                )
-            )
-            record_activity(
-                db,
-                action="query.failed",
-                actor_user_id=current_user.id,
-                actor_email=current_user.email,
-                actor_role=current_user.role,
-                target_type="conversation",
-                target_id=str(conversation_id),
-                details=f"Query failed: {type(error).__name__}",
-                commit=False,
-            )
-            db.commit()
-        except Exception:
-            db.rollback()
+        _record_failed_query(
+            db,
+            user=current_user,
+            conversation_id=conversation_id,
+            document_ids=document_ids,
+            elapsed_ms=elapsed_ms,
+            error=error,
+        )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Unable to process your question. Please check the backend logs."
@@ -253,9 +318,12 @@ async def summarize_document(
     )
 
     start_time = time.perf_counter()
+    doc_ids_for_log = [str(selected_document.document_id or selected_document.id)]
     try:
         pipeline = RAGPipeline(
-            storage_dir=str(storage_dir)
+            storage_dir=str(storage_dir),
+            provider=settings.LLM_PROVIDER,
+            model=settings.LLM_MODEL,
         )
 
         # Save user request in chat
@@ -292,7 +360,6 @@ async def summarize_document(
             )
         )
 
-        doc_ids_for_log = [str(selected_document.document_id or selected_document.id)]
         db.add(
             QueryLog(
                 user_id=current_user.id,
@@ -315,28 +382,59 @@ async def summarize_document(
     except HTTPException:
         raise
 
+    except LLMRateLimitError as error:
+        elapsed_ms = max(0, int((time.perf_counter() - start_time) * 1000))
+        logger.warning("LLM rate limit during summarization for conversation %s: %s", conversation_id, error)
+        _record_failed_query(
+            db,
+            user=current_user,
+            conversation_id=conversation_id,
+            document_ids=doc_ids_for_log,
+            elapsed_ms=elapsed_ms,
+            error=error,
+            log_activity=False,
+        )
+        headers = {}
+        if error.retry_after is not None:
+            headers["Retry-After"] = str(int(max(1, round(error.retry_after))))
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=str(error),
+            headers=headers or None,
+        ) from error
+
+    except (LLMConfigurationError, LLMProviderError) as error:
+        elapsed_ms = max(0, int((time.perf_counter() - start_time) * 1000))
+        logger.warning("LLM provider error during summarization for conversation %s: %s", conversation_id, error)
+        _record_failed_query(
+            db,
+            user=current_user,
+            conversation_id=conversation_id,
+            document_ids=doc_ids_for_log,
+            elapsed_ms=elapsed_ms,
+            error=error,
+            log_activity=False,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(error),
+        ) from error
+
     except Exception as error:
         elapsed_ms = max(0, int((time.perf_counter() - start_time) * 1000))
         logger.exception(
             "Document summarization failed for conversation %s: %s",
             conversation_id, error
         )
-        try:
-            doc_ids_for_log = [str(selected_document.document_id or selected_document.id)]
-            db.add(
-                QueryLog(
-                    user_id=current_user.id,
-                    conversation_id=conversation_id,
-                    document_ids_json=json.dumps(doc_ids_for_log),
-                    status="failed",
-                    response_time_ms=elapsed_ms,
-                    retrieved_chunks=0,
-                    error_message=str(error)[:240],
-                )
-            )
-            db.commit()
-        except Exception:
-            db.rollback()
+        _record_failed_query(
+            db,
+            user=current_user,
+            conversation_id=conversation_id,
+            document_ids=doc_ids_for_log,
+            elapsed_ms=elapsed_ms,
+            error=error,
+            log_activity=False,
+        )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Unable to summarize the document: {error}"

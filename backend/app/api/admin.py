@@ -690,29 +690,58 @@ async def get_rag_monitoring(
         embed_status = "error"
         embed_detail = f"Embedder module unavailable: {type(exc).__name__}"
 
-    # 5. LLM API configured vs live connectivity check
-    api_key = (os.getenv("OPENROUTER_API_KEY") or "").strip()
-    if not api_key:
+    # 5. LLM API configured vs live connectivity check for active provider
+    llm_provider = (os.getenv("LLM_PROVIDER") or settings.LLM_PROVIDER or "groq").strip().lower()
+    llm_model = (os.getenv("LLM_MODEL") or settings.LLM_MODEL).strip()
+    if llm_provider == "groq":
+        provider_label = "Groq"
+        key_name = "GROQ_API_KEY"
+        api_key = (os.getenv("GROQ_API_KEY") or settings.GROQ_API_KEY or "").strip()
+        base_url = (os.getenv("GROQ_BASE_URL") or settings.GROQ_BASE_URL).strip().rstrip("/")
+    elif llm_provider == "openrouter":
+        provider_label = "OpenRouter"
+        key_name = "OPENROUTER_API_KEY"
+        api_key = (os.getenv("OPENROUTER_API_KEY") or settings.OPENROUTER_API_KEY or "").strip()
+        base_url = (os.getenv("OPENROUTER_BASE_URL") or settings.OPENROUTER_BASE_URL).strip().rstrip("/")
+    else:
+        provider_label = llm_provider or "Unknown"
+        key_name = "LLM_PROVIDER"
+        api_key = ""
+        base_url = ""
+
+    if llm_provider not in ("groq", "openrouter"):
+        llm_status = "error"
+        llm_detail = f"Unsupported LLM_PROVIDER '{llm_provider}'. Expected 'groq' or 'openrouter'."
+    elif not api_key:
         llm_status = "not_configured"
-        llm_detail = "OPENROUTER_API_KEY is not set in environment."
+        llm_detail = f"{key_name} is not set in environment."
     else:
         llm_status = "configured"
-        llm_detail = f"OPENROUTER_API_KEY is configured for model '{settings.LLM_MODEL}'."
+        llm_detail = f"{key_name} is configured for model '{llm_model}'."
         try:
             async with httpx.AsyncClient(timeout=2.5) as client:
                 resp = await client.get(
-                    "https://openrouter.ai/api/v1/models",
+                    f"{base_url}/models",
                     headers={"Authorization": f"Bearer {api_key}"},
                 )
             if 200 <= resp.status_code < 300:
-                llm_status = "operational"
-                llm_detail = f"OpenRouter API reachable (HTTP {resp.status_code}) for '{settings.LLM_MODEL}'."
+                available_ids = {
+                    m.get("id")
+                    for m in (resp.json().get("data") or [])
+                    if isinstance(m, dict) and m.get("id")
+                }
+                if available_ids and llm_model not in available_ids:
+                    llm_status = "error"
+                    llm_detail = f"{provider_label} API reachable, but model '{llm_model}' was not found."
+                else:
+                    llm_status = "operational"
+                    llm_detail = f"{provider_label} API reachable (HTTP {resp.status_code}) for '{llm_model}'."
             elif resp.status_code in (401, 403):
                 llm_status = "error"
-                llm_detail = f"OpenRouter rejected API key (HTTP {resp.status_code})."
+                llm_detail = f"{provider_label} rejected API key (HTTP {resp.status_code})."
             else:
                 llm_status = "configured"
-                llm_detail = f"Key configured; OpenRouter returned HTTP {resp.status_code}."
+                llm_detail = f"Key configured; {provider_label} returned HTTP {resp.status_code}."
         except Exception as exc:
             llm_status = "configured"
             llm_detail = f"Key configured; live probe unreachable ({type(exc).__name__})."
@@ -783,7 +812,9 @@ async def get_rag_monitoring(
                 "detail": embed_detail,
             },
             "llm_api": {
-                "name": "LLM API (OpenRouter)",
+                "name": f"LLM API ({provider_label})",
+                "provider": llm_provider,
+                "model": llm_model,
                 "status": llm_status,
                 "detail": llm_detail,
             },
@@ -924,18 +955,34 @@ def get_admin_settings() -> Dict:
     admin_email_configured = bool(
         (settings.ADMIN_EMAIL or os.getenv("ADMIN_EMAIL") or "").strip()
     )
-    openrouter_configured = bool((os.getenv("OPENROUTER_API_KEY") or "").strip())
+    llm_provider = (os.getenv("LLM_PROVIDER") or settings.LLM_PROVIDER or "groq").strip().lower()
+    llm_model = (os.getenv("LLM_MODEL") or settings.LLM_MODEL).strip()
+    groq_configured = bool((os.getenv("GROQ_API_KEY") or settings.GROQ_API_KEY or "").strip())
+    openrouter_configured = bool(
+        (os.getenv("OPENROUTER_API_KEY") or settings.OPENROUTER_API_KEY or "").strip()
+    )
+    llm_api_configured = (
+        groq_configured if llm_provider == "groq"
+        else openrouter_configured if llm_provider == "openrouter"
+        else False
+    )
 
     return {
         "app_name": settings.PROJECT_NAME,
         "debug": bool(settings.DEBUG),
-        "llm_model": settings.LLM_MODEL,
+        "llm_provider": llm_provider,
+        "llm_model": llm_model,
+        "llm_api_configured": llm_api_configured,
+        "groq_configured": groq_configured,
+        "openrouter_configured": openrouter_configured,
+        "llm_max_input_tokens": settings.LLM_MAX_INPUT_TOKENS,
+        "llm_max_completion_tokens": settings.LLM_MAX_COMPLETION_TOKENS,
+        "llm_max_context_chars": settings.LLM_MAX_CONTEXT_CHARS,
         "embedding_model": settings.EMBEDDING_MODEL,
         "chunk_size": settings.CHUNK_SIZE,
         "chunk_overlap": settings.CHUNK_OVERLAP,
         "max_file_size_mb": settings.MAX_FILE_SIZE_MB,
         "allowed_extensions": sorted(list(settings.ALLOWED_DOCUMENT_EXTENSIONS)),
-        "openrouter_configured": openrouter_configured,
         "admin_credentials_configured": admin_email_configured,
         "access_token_expire_minutes": settings.ACCESS_TOKEN_EXPIRE_MINUTES,
     }

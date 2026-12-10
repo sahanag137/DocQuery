@@ -116,7 +116,7 @@ def test_cross_document_search_and_source_attribution(user_one: dict, client: Te
             "while Pandas and NumPy handle Python data workflows (Python_Notes.pdf)."
         )
 
-    with patch("app.rag.pipeline.OpenRouterGenerator.generate", side_effect=fake_generate):
+    with patch("app.rag.pipeline.GroqGenerator.generate", side_effect=fake_generate):
         q_resp = client.post(
             f"/query/{chat_id}",
             json={
@@ -188,7 +188,7 @@ def test_remove_one_document_keeps_library_and_remaining_searchable(
         captured_prompts.append(prompt)
         return "BetaProtocol uses AES256 symmetric keys."
 
-    with patch("app.rag.pipeline.OpenRouterGenerator.generate", side_effect=fake_generate):
+    with patch("app.rag.pipeline.GroqGenerator.generate", side_effect=fake_generate):
         q_resp = client.post(
             f"/query/{chat_id}",
             json={"question": "What encryption does BetaProtocol use?", "top_k": 10},
@@ -262,7 +262,7 @@ def test_restore_multi_document_conversation_and_single_doc_summarize(
     for doc_id in (doc1, doc2, doc3):
         client.post(f"/chats/{chat_id}/documents", json={"document_id": doc_id}, headers=headers)
 
-    with patch("app.rag.pipeline.OpenRouterGenerator.generate", new_callable=AsyncMock) as mock_gen:
+    with patch("app.rag.pipeline.GroqGenerator.generate", new_callable=AsyncMock) as mock_gen:
         mock_gen.return_value = "The documents cover solar energy, wind turbines, and hydro power."
         q_resp = client.post(
             f"/query/{chat_id}",
@@ -302,7 +302,7 @@ def test_single_document_workflow_still_works(user_one: dict, client: TestClient
     chat_id = client.post("/chats", headers=headers).json()["id"]
     client.post(f"/chats/{chat_id}/documents", json={"document_id": doc_id}, headers=headers)
 
-    with patch("app.rag.pipeline.OpenRouterGenerator.generate", new_callable=AsyncMock) as mock_gen:
+    with patch("app.rag.pipeline.GroqGenerator.generate", new_callable=AsyncMock) as mock_gen:
         mock_gen.return_value = "Yes, DocQuery supports single-document QA."
         resp = client.post(
             f"/query/{chat_id}",
@@ -352,7 +352,7 @@ def test_error_handling_and_partial_upload_resilience(user_one: dict, client: Te
     client.post(f"/chats/{chat_id}/documents", json={"document_id": broken_data["document_id"]}, headers=headers)
     client.post(f"/chats/{chat_id}/documents", json={"document_id": healthy_id}, headers=headers)
 
-    with patch("app.rag.pipeline.OpenRouterGenerator.generate", new_callable=AsyncMock) as mock_gen:
+    with patch("app.rag.pipeline.GroqGenerator.generate", new_callable=AsyncMock) as mock_gen:
         mock_gen.return_value = "Healthy document content is valid."
         q_resp = client.post(
             f"/query/{chat_id}",
@@ -395,7 +395,7 @@ def test_conversation_isolation_excludes_unattached_documents(
         captured_prompts.append(prompt)
         return "I couldn't find enough relevant information in the provided documents to answer this question."
 
-    with patch("app.rag.pipeline.OpenRouterGenerator.generate", side_effect=fake_generate):
+    with patch("app.rag.pipeline.GroqGenerator.generate", side_effect=fake_generate):
         q_resp = client.post(
             f"/query/{chat_id}",
             json={"question": "What is the confidential launch code ZULU999?", "top_k": 10},

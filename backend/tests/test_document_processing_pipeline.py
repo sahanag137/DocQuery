@@ -371,8 +371,8 @@ def test_query_and_summarize_api_e2e(client: TestClient, user_one: dict, tmp_pat
     )
     assert assoc_resp.status_code == 201
 
-    # 4. Query the document with mocked OpenRouter generator
-    with patch("app.rag.pipeline.OpenRouterGenerator.generate", new_callable=AsyncMock) as mock_gen:
+    # 4. Query the document with mocked Groq generator
+    with patch("app.rag.pipeline.GroqGenerator.generate", new_callable=AsyncMock) as mock_gen:
         mock_gen.return_value = "DocQuery supports multi-page PDF understanding and hybrid retrieval (Page 1)."
 
         # Test normal question answering

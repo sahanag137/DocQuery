@@ -1093,6 +1093,10 @@ function AdminDashboard({ currentPath, onNavigate, adminUser, onLogout }) {
                   <strong>{settingsData?.app_name || "DocQuery"}</strong>
                 </div>
                 <div className="setting-row">
+                  <span>LLM Provider</span>
+                  <strong>{(settingsData?.llm_provider || "groq").toUpperCase()}</strong>
+                </div>
+                <div className="setting-row">
                   <span>LLM Model</span>
                   <strong>{settingsData?.llm_model || "-"}</strong>
                 </div>
@@ -1115,9 +1119,11 @@ function AdminDashboard({ currentPath, onNavigate, adminUser, onLogout }) {
                   <strong>{(settingsData?.allowed_extensions || []).join(", ") || "-"}</strong>
                 </div>
                 <div className="setting-row">
-                  <span>OpenRouter API Key</span>
+                  <span>Active LLM API Key</span>
                   <strong>
-                    {settingsData?.openrouter_configured ? "Configured" : "Not configured"}
+                    {(settingsData?.llm_api_configured ?? settingsData?.openrouter_configured)
+                      ? "Configured"
+                      : "Not configured"}
                   </strong>
                 </div>
                 <div className="setting-row">

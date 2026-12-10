@@ -120,7 +120,7 @@ def test_three_pdf_source_highlighting_and_restoration(user_one: dict, client: T
             "numerical data processing (NumPy/Pandas), and deep learning (PyTorch/TensorFlow)."
         )
 
-    with patch("app.rag.pipeline.OpenRouterGenerator.generate", side_effect=fake_generate):
+    with patch("app.rag.pipeline.GroqGenerator.generate", side_effect=fake_generate):
         q_resp = client.post(
             f"/query/{chat_id}",
             json={
@@ -464,7 +464,7 @@ def test_exact_chunk_only_highlighted_never_full_page_across_three_pdfs(
     for did in doc_ids.values():
         client.post(f"/chats/{chat_id}/documents", json={"document_id": did}, headers=headers)
 
-    with patch("app.rag.pipeline.OpenRouterGenerator.generate", new_callable=AsyncMock) as mock_gen:
+    with patch("app.rag.pipeline.GroqGenerator.generate", new_callable=AsyncMock) as mock_gen:
         mock_gen.return_value = (
             "Machine learning uses gradient boosted decision trees, Python relies on NumPy "
             "vectorized ndarrays, and deep learning uses PyTorch autograd."

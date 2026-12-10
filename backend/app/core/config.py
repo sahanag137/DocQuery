@@ -64,7 +64,21 @@ class Settings(BaseSettings):
     CHUNK_SIZE: int = 500
     CHUNK_OVERLAP: int = 80
     EMBEDDING_MODEL: str = "all-MiniLM-L6-v2"
-    LLM_MODEL: str = "openai/gpt-4o-mini"
+
+    # LLM Provider & Token Budget Configuration
+    LLM_PROVIDER: str = "groq"
+    LLM_MODEL: str = "openai/gpt-oss-120b"
+    GROQ_API_KEY: Optional[str] = None
+    GROQ_BASE_URL: str = "https://api.groq.com/openai/v1"
+    OPENROUTER_API_KEY: Optional[str] = None
+    OPENROUTER_BASE_URL: str = "https://openrouter.ai/api/v1"
+    LLM_TIMEOUT_SECONDS: float = 60.0
+    LLM_MAX_RETRIES: int = 2
+    LLM_MAX_RETRY_WAIT_SECONDS: float = 45.0
+    LLM_MAX_INPUT_TOKENS: int = 5200
+    LLM_MAX_COMPLETION_TOKENS: int = 1800
+    LLM_MAX_CONTEXT_CHARS: int = 18000
+    LLM_REASONING_EFFORT: Optional[str] = "low"
 
     # CORS
     CORS_ORIGINS: List[str] = [
