@@ -14,7 +14,7 @@ email-validator>=2.1.0
 pytest>=8.0.0
 httpx>=0.27.0
 python-dotenv>=1.0.0
-
+psycopg[binary]>=3.2
 # RAG dependencies
 sentence-transformers>=3.0.0
 faiss-cpu>=1.8.0
